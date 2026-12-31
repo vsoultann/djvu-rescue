@@ -201,7 +201,10 @@ def recover(enc: Encrypted, out_path: str) -> Result:
     if main_lost:
         msg += f"; the main part ({', '.join(main_lost)}) was lost, so the surviving pictures and files were also saved in a folder"
         return Result("partial", msg, outputs)
+    still_lost = [n for n in lost if n not in rebuilt]
+    if still_lost:
+        msg += f"; lost: {', '.join(still_lost[:8])}{' ...' if len(still_lost) > 8 else ''}. If the program asks to repair the file, say yes"
+        return Result("partial", msg, outputs)
     if lost:
-        msg += f"; lost: {', '.join(lost[:8])}{' ...' if len(lost) > 8 else ''}. If the program asks to repair the file, say yes"
         return Result("partial", msg, outputs)
     return Result("recovered", msg, outputs)
