@@ -1,0 +1,76 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LIBREDWG_URL: https://github.com/LibreDWG/libredwg/releases/download/0.15.9688/libredwg-0.15.9688-win64.zip
+  LIBREDWG_SHA256: cc7b02b1cdedf037f33405c2dfde7ebffd61db5cfe155dabbd6f0a1cb9b4c45a
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y qpdf ffmpeg
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest -v
+
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python packages
+        run: python -m pip install -r requirements.txt "pyinstaller>=6.10,<7"
+      - name: Get LibreDWG (makes the DWG copy of rebuilt drawings)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:LIBREDWG_URL -OutFile libredwg.zip
+          $hash = (Get-FileHash libredwg.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:LIBREDWG_SHA256) { throw "LibreDWG checksum mismatch: $hash" }
+          Expand-Archive libredwg.zip -DestinationPath lw
+          New-Item -ItemType Directory libredwg | Out-Null
+          Copy-Item lw/dxf2dwg.exe, lw/dwg2dxf.exe, lw/*.dll, lw/README.txt libredwg/
+          Invoke-WebRequest https://www.gnu.org/licenses/gpl-3.0.txt -OutFile libredwg/COPYING.txt
+      - name: Tests
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\libredwg;$env:PATH"
+          python -m unittest -v
+      - name: Build djvu-rescue.exe
+        run: pyinstaller --noconfirm --onefile --console --name djvu-rescue --add-data "libredwg;libredwg" --collect-data ezdxf djvu-rescue.py
+      - name: Run the built program on encrypted samples
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\libredwg;$env:PATH"
+          python tests/smoke_exe.py dist/djvu-rescue.exe
+      - name: Checksum
+        shell: pwsh
+        run: (Get-FileHash dist/djvu-rescue.exe -Algorithm SHA256).Hash.ToLower() + "  djvu-rescue.exe" | Out-File -Encoding ascii dist/djvu-rescue.exe.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: djvu-rescue-windows
+          path: dist/djvu-rescue.exe*
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/djvu-rescue.exe
+            dist/djvu-rescue.exe.sha256
+          body_path: RELEASE_NOTES.md
